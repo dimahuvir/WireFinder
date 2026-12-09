@@ -1,117 +1,210 @@
 package com.wirefinder.fivecm
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.nfc.NfcAdapter
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.view.WindowManager
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 class MainActivity : Activity(), SensorEventListener {
 
     private lateinit var sensorManager: SensorManager
-    private var magneticSensor: Sensor? = null
+    private var magSensor: Sensor? = null
     private var gyroSensor: Sensor? = null
-    private var linSensor: Sensor? = null
-    private var accSensor: Sensor? = null
-    private var rotSensor: Sensor? = null
     private lateinit var ui: Ui
 
-    private val engine = Engine()
+    private val det = Detector()
     private val beeper = Beeper()
-    private val rotBuf = FloatArray(9)
-    private val sensNames = arrayOf("обычная", "высокая", "максимальная")
 
+    private var ready = false
     private var soundEnabled = true
-    private var infoBase = ""
+    private var vibEnabled = false
     private var lastUiMs = 0L
     private var lastBeepMs = 0L
+    private var lastVibMs = 0L
+    private var magCount = 0
+    private var gyroCount = 0
+    private var lastError = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
-        magneticSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
-        gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        linSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-        accSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        rotSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        installCrashHandler()
 
-        ui = Ui(this)
-        setContentView(ui.build())
-        setupButtons()
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val sensor = magneticSensor
-        infoBase = if (sensor == null) {
-            "Магнитометр не найден. Телефон не может выполнять измерения."
-        } else {
-            "Датчик: ${sensor.name}\nПроизводитель: ${sensor.vendor}\nРазрешение: ${sensor.resolution} µT"
+            sensorManager =
+                getSystemService(Context.SENSOR_SERVICE) as SensorManager
+
+            magSensor =
+                sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+            gyroSensor =
+                sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+
+            ui = Ui(this)
+            setContentView(ui.build())
+            setupButtons()
+
+            if (magSensor == null) {
+                ui.statusText.text = "Магнитометр не найден"
+            }
+
+            ready = true
+        } catch (e: Throwable) {
+            showFatal(e)
+            return
         }
-        val nfcAvailable = NfcAdapter.getDefaultAdapter(this) != null
-        infoBase += "\nNFC: " + if (nfcAvailable) "обнаружен" else "не обнаружен"
-        ui.sensorInfoText.text = infoBase
+
+        showPreviousCrash()
+    }
+
+    private fun traceOf(e: Throwable): String {
+        val sw = StringWriter()
+        e.printStackTrace(PrintWriter(sw))
+        return sw.toString()
+    }
+
+    private fun installCrashHandler() {
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                File(filesDir, "crash.txt").writeText(traceOf(e))
+            } catch (x: Exception) {
+                // не получилось сохранить
+            }
+            old?.uncaughtException(t, e)
+        }
+    }
+
+    private fun showPreviousCrash() {
+        try {
+            val f = File(filesDir, "crash.txt")
+            if (f.exists()) {
+                val text = f.readText()
+                f.delete()
+                AlertDialog.Builder(this)
+                    .setTitle("Прошлый сбой приложения")
+                    .setMessage(text.take(3500))
+                    .setPositiveButton("Ок", null)
+                    .show()
+            }
+        } catch (e: Exception) {
+            // ничего
+        }
+    }
+
+    private fun showFatal(e: Throwable) {
+        val tv = TextView(this)
+        tv.text = "Ошибка запуска:\n\n" + traceOf(e)
+        tv.textSize = 12f
+        tv.setTextIsSelectable(true)
+        tv.setPadding(24, 24, 24, 24)
+
+        val sv = ScrollView(this)
+        sv.addView(tv)
+        setContentView(sv)
     }
 
     private fun setupButtons() {
-        ui.sensButton.text = "Чувствительность: " + sensNames[engine.sens]
 
-        ui.zeroButton.setOnClickListener { engine.zero() }
+        ui.analogButton.setOnClickListener { ui.showMode(0) }
+        ui.digitalButton.setOnClickListener { ui.showMode(1) }
+        ui.graphButton.setOnClickListener { ui.showMode(2) }
 
-        ui.sensButton.setOnClickListener {
-            engine.sens = (engine.sens + 1) % 3
-            ui.sensButton.text = "Чувствительность: " + sensNames[engine.sens]
-        }
+        ui.seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(
+                seekBar: SeekBar?,
+                progress: Int,
+                fromUser: Boolean
+            ) {
+                det.sens = progress + 1
+                ui.sensLabel.text = "Чувствительность: ${det.sens} из 10"
+            }
 
-        ui.acButton.text = "Сеть: ${engine.mains.mainsHz.toInt()} Гц"
-        ui.acButton.setOnClickListener {
-            engine.setMainsHz(if (engine.mains.mainsHz == 50f) 60f else 50f)
-            ui.acButton.text = "Сеть: ${engine.mains.mainsHz.toInt()} Гц"
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                // не используется
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                // не используется
+            }
+        })
+
+        ui.calibrateButton.setOnClickListener {
+            det.calibrate(SystemClock.elapsedRealtime())
         }
 
         ui.soundButton.setOnClickListener {
             soundEnabled = !soundEnabled
-            ui.soundButton.text = if (soundEnabled) "Звук: включён" else "Звук: выключен"
+            ui.soundButton.text = if (soundEnabled) {
+                "Звук: включён"
+            } else {
+                "Звук: выключен"
+            }
+        }
+
+        ui.vibButton.setOnClickListener {
+            vibEnabled = !vibEnabled
+            ui.vibButton.text = if (vibEnabled) {
+                "Вибрация: включена"
+            } else {
+                "Вибрация: выключена"
+            }
         }
 
         ui.testButton.setOnClickListener {
-            engine.muteUntilMs = SystemClock.elapsedRealtime() + 700
             beeper.beep(880, 400)
         }
     }
 
     override fun onResume() {
         super.onResume()
-        engine.restart()
 
-        magneticSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
+        if (!ready) {
+            return
         }
+
+        det.restart()
+
+        magSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+
         gyroSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
-        val lin = linSensor
-        if (lin != null) {
-            sensorManager.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST)
-        } else {
-            accSensor?.let {
-                sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
+
+        val before = magCount
+        ui.statusText.postDelayed({
+            if (magCount == before && magSensor != null) {
+                ui.statusText.text =
+                    "Датчик не отдаёт данные. Закрой приложение и открой снова."
             }
-        }
-        rotSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
-        }
+        }, 2500)
     }
 
     override fun onPause() {
-        sensorManager.unregisterListener(this)
+        if (ready) {
+            sensorManager.unregisterListener(this)
+        }
         super.onPause()
     }
 
@@ -121,96 +214,122 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+
+        if (!ready) {
+            return
+        }
+
+        try {
+            handleEvent(event)
+        } catch (e: Throwable) {
+            lastError = e.javaClass.simpleName + ": " + e.message
+        }
+    }
+
+    private fun handleEvent(event: SensorEvent) {
+
         val nowMs = SystemClock.elapsedRealtime()
         val v = event.values
 
-        when (event.sensor.type) {
-            Sensor.TYPE_MAGNETIC_FIELD -> onMagnetic(event, nowMs)
-            Sensor.TYPE_GYROSCOPE -> {
-                val g = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-                engine.onGyro(g, nowMs)
+        if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
+
+            magCount++
+            det.onSample(v[0], v[1], v[2], event.timestamp, nowMs)
+            feedback(nowMs)
+
+            if (nowMs - lastUiMs >= 50) {
+                lastUiMs = nowMs
+                refreshUi()
             }
-            Sensor.TYPE_LINEAR_ACCELERATION -> {
-                val a = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-                engine.onLinear(a, nowMs)
-            }
-            Sensor.TYPE_ACCELEROMETER -> {
-                val a = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-                engine.onLinear(abs(a - 9.81f), nowMs)
-            }
-            Sensor.TYPE_GAME_ROTATION_VECTOR -> {
-                SensorManager.getRotationMatrixFromVector(rotBuf, v)
-                engine.onRotation(rotBuf, nowMs)
-            }
+
+        } else if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
+
+            gyroCount++
+            val g = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+            det.onGyro(g, nowMs)
         }
     }
 
-    private fun onMagnetic(event: SensorEvent, nowMs: Long) {
-        val e = engine
-        e.onSample(event.values[0], event.values[1], event.values[2], event.timestamp, nowMs)
+    private fun feedback(nowMs: Long) {
 
-        liveBeep(nowMs)
-        if (nowMs - lastUiMs >= 100) {
-            lastUiMs = nowMs
-            e.tick(nowMs)
-            refreshUi()
+        if (!det.detected || det.warming || det.rotating) {
+            return
+        }
+
+        val lvl = det.level
+
+        if (soundEnabled) {
+            val interval = (650f - 500f * lvl).toLong()
+            if (nowMs - lastBeepMs >= interval) {
+                lastBeepMs = nowMs
+                beeper.beep((400f + 1400f * lvl).toInt(), 70)
+            }
+        }
+
+        if (vibEnabled && nowMs - lastVibMs >= 700) {
+            lastVibMs = nowMs
+            vibrateOnce()
         }
     }
 
-    private fun liveBeep(nowMs: Long) {
-        val e = engine
-        if (!soundEnabled || e.calibrating || e.shaking) return
-        if (!e.wireOn && !e.metalOn) return
-        if (nowMs - lastBeepMs < 1100) return
+    private fun vibrateOnce() {
 
-        lastBeepMs = nowMs
-        if (e.wireOn) {
-            e.muteUntilMs = nowMs + 280
-            beeper.beep((1200f + 800f * e.wireLevel).toInt(), 120)
-        } else {
-            e.muteUntilMs = nowMs + 350
-            beeper.beep((350f + 400f * e.metalLevel).toInt(), 200)
+        try {
+            val vibrator =
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(
+                    VibrationEffect.createOneShot(
+                        80,
+                        VibrationEffect.DEFAULT_AMPLITUDE
+                    )
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(80)
+            }
+        } catch (e: Exception) {
+            // вибрация недоступна
         }
     }
 
     private fun refreshUi() {
-        val e = engine
-        ui.lampWait.set(e.calibrating || e.shaking)
-        ui.lampClean.set(e.cleanOn)
-        ui.lampMetal.set(e.metalOn)
-        ui.lampWire.set(e.wireOn)
-        ui.lampOver.set(e.overOn)
 
-        ui.wireBar.level = e.wireLevel
-        ui.wireBar.invalidate()
-        ui.metalBar.level = e.metalLevel
-        ui.metalBar.invalidate()
+        ui.gauge.value = det.value
+        ui.gauge.invalidate()
 
-        ui.wireLabel.text = if (e.rateHz < 20f) {
-            "ПРОВОД ${e.mains.mainsHz.toInt()} Гц: датчик опрашивается слишком редко"
-        } else {
-            String.format(Locale.US, "ПРОВОД ${e.mains.mainsHz.toInt()} Гц: x%.1f к фону", e.wireRel)
-        }
+        ui.digitalText.text = det.value.toInt().toString()
 
-        ui.metalLabel.text = String.format(
+        ui.graph.push(det.value)
+        ui.graph.invalidate()
+
+        val err = if (lastError.isEmpty()) "нет" else lastError
+
+        ui.totalText.text = String.format(
             Locale.US,
-            "МЕТАЛЛ: отклонение %.1f µT (порог %.1f)",
-            e.metalDev,
-            e.metalThr
+            "Поле: %.1f µT. Отсчётов: %d, гиро: %d. Ошибка: %s",
+            det.total, magCount, gyroCount, err
         )
 
-        ui.hintText.text = e.hint
-        val rotText = if (e.usingRot) "да" else "нет"
-        val moveText = if (e.shaking) "трясёт" else "спокойно"
-
-        ui.infoText.text = String.format(
-            Locale.US,
-            "Опрос %.0f Гц. Поворот учитывается: %s. Движение: %s.\nПровод: %.3f µT, фон %.3f µT, шум %.3f µT.",
-            e.rateHz, rotText, moveText, e.wireAmp, e.wireBase, e.wireNoise
-        ) + "\nГлубина металла/алюминия в сантиметрах не определяется."
-
-        ui.sensorInfoText.text = infoBase
+        if (det.warming) {
+            ui.statusText.text = "Калибровка... держи неподвижно"
+            ui.statusText.setTextColor(0xFF9AA7B5.toInt())
+        } else if (det.rotating) {
+            ui.statusText.text = "Не крути телефон"
+            ui.statusText.setTextColor(0xFFF2A200.toInt())
+        } else if (det.detected) {
+            ui.statusText.text = "МЕТАЛЛ НАЙДЕН"
+            ui.statusText.setTextColor(0xFFE53935.toInt())
+        } else {
+            ui.statusText.text = "Металла нет"
+            ui.statusText.setTextColor(0xFF4CAF50.toInt())
+        }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        // не используется
+    }
 }
+
+// конец файла
