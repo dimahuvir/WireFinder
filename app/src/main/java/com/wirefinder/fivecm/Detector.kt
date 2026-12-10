@@ -27,6 +27,8 @@ class Detector {
     private var rotUntilMs = 0L
     private var onSince = 0L
     private var lastHighMs = 0L
+    private var detSince = 0L
+    private var cooldownUntilMs = 0L
 
     fun restart() {
         started = false
@@ -40,6 +42,8 @@ class Detector {
         noise = 0.2f
         detected = false
         onSince = 0L
+        detSince = 0L
+        cooldownUntilMs = 0L
     }
 
     fun onGyro(g: Float, nowMs: Long) {
@@ -84,7 +88,7 @@ class Detector {
         val tau = when {
             warming -> 0.3f
             rotating -> 0.2f
-            detected -> 25f
+            detected -> 600f
             else -> 3f
         }
         base += (smooth - base) * (dt / (tau + dt))
@@ -94,6 +98,7 @@ class Detector {
             level = 0f
             detected = false
             onSince = 0L
+            detSince = 0L
             value += (0f - value) * (dt / (0.15f + dt))
             return
         }
@@ -115,13 +120,14 @@ class Detector {
         value += (target - value) * (dt / (0.12f + dt))
 
         if (!detected) {
-            if (dev >= thr) {
+            if (nowMs >= cooldownUntilMs && dev >= thr) {
                 if (onSince == 0L) {
                     onSince = nowMs
                 }
                 if (nowMs - onSince >= 120) {
                     detected = true
                     lastHighMs = nowMs
+                    detSince = nowMs
                 }
             } else {
                 onSince = 0L
@@ -129,9 +135,16 @@ class Detector {
         } else {
             if (dev >= thr * 0.6f) {
                 lastHighMs = nowMs
-            } else if (nowMs - lastHighMs >= 800) {
+            } else if (nowMs - lastHighMs >= 400) {
                 detected = false
                 onSince = 0L
+            }
+
+            if (detected && nowMs - detSince >= 4000) {
+                base = smooth
+                detected = false
+                onSince = 0L
+                cooldownUntilMs = nowMs + 1000
             }
         }
 
