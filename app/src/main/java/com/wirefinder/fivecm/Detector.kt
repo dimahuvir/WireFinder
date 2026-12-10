@@ -25,10 +25,6 @@ class Detector {
     private var noise = 0.2f
     private var warmUntilMs = 0L
     private var rotUntilMs = 0L
-    private var onSince = 0L
-    private var lastHighMs = 0L
-    private var detSince = 0L
-    private var cooldownUntilMs = 0L
 
     fun restart() {
         started = false
@@ -36,19 +32,16 @@ class Detector {
     }
 
     fun calibrate(nowMs: Long) {
-        warmUntilMs = nowMs + 1200
+        warmUntilMs = nowMs + 1000
         warming = true
         base = smooth
         noise = 0.2f
         detected = false
-        onSince = 0L
-        detSince = 0L
-        cooldownUntilMs = 0L
     }
 
     fun onGyro(g: Float, nowMs: Long) {
-        if (g > 0.8f) {
-            rotUntilMs = nowMs + 400
+        if (g > 1.0f) {
+            rotUntilMs = nowMs + 250
         }
     }
 
@@ -76,10 +69,10 @@ class Detector {
             started = true
             smooth = mag
             base = mag
-            warmUntilMs = nowMs + 1500
+            warmUntilMs = nowMs + 1200
         }
 
-        smooth += (mag - smooth) * (dt / (0.08f + dt))
+        smooth += (mag - smooth) * (dt / (0.05f + dt))
         total = smooth
 
         warming = nowMs < warmUntilMs
@@ -88,8 +81,7 @@ class Detector {
         val tau = when {
             warming -> 0.3f
             rotating -> 0.2f
-            detected -> 600f
-            else -> 3f
+            else -> 2.5f
         }
         base += (smooth - base) * (dt / (tau + dt))
 
@@ -97,55 +89,31 @@ class Detector {
             dev = 0f
             level = 0f
             detected = false
-            onSince = 0L
-            detSince = 0L
-            value += (0f - value) * (dt / (0.15f + dt))
+            value += (0f - value) * (dt / (0.08f + dt))
             return
         }
 
         dev = abs(smooth - base)
 
-        if (!detected) {
-            val cap = noise * 3f
-            val d = if (dev > cap) cap else dev
-            noise += (d - noise) * (dt / (15f + dt))
+        val thr = threshold()
+
+        if (dev < thr) {
+            noise += (dev - noise) * (dt / (15f + dt))
             if (noise < 0.08f) {
                 noise = 0.08f
             }
+            if (noise > 2f) {
+                noise = 2f
+            }
         }
 
-        val thr = threshold()
-
         val target = (dev / (thr * 6f) * 100f).coerceIn(0f, 100f)
-        value += (target - value) * (dt / (0.12f + dt))
+        value += (target - value) * (dt / (0.08f + dt))
 
-        if (!detected) {
-            if (nowMs >= cooldownUntilMs && dev >= thr) {
-                if (onSince == 0L) {
-                    onSince = nowMs
-                }
-                if (nowMs - onSince >= 120) {
-                    detected = true
-                    lastHighMs = nowMs
-                    detSince = nowMs
-                }
-            } else {
-                onSince = 0L
-            }
+        detected = if (detected) {
+            dev >= thr * 0.7f
         } else {
-            if (dev >= thr * 0.6f) {
-                lastHighMs = nowMs
-            } else if (nowMs - lastHighMs >= 400) {
-                detected = false
-                onSince = 0L
-            }
-
-            if (detected && nowMs - detSince >= 4000) {
-                base = smooth
-                detected = false
-                onSince = 0L
-                cooldownUntilMs = nowMs + 1000
-            }
+            dev >= thr
         }
 
         level = if (detected) {
