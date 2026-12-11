@@ -57,11 +57,20 @@ class GaugeView(context: Context) : View(context) {
         val d = resources.displayMetrics.density
         val w = width.toFloat()
         val h = height.toFloat()
+
+        val m = 12f * d
+        val rw = w / 2f - m
+        val rh = (h - 2f * m) / 1.707f
+        val r = if (rw < rh) rw else rh
+        val extra = h - 2f * m - 1.707f * r
+
         val cx = w / 2f
-        val cy = h / 2f
-        val half = if (w < h) w / 2f else h / 2f
-        val r = half - 22f * d
-        val stroke = 14f * d
+        val cy = m + extra / 2f + r
+
+        var stroke = r * 0.09f
+        if (stroke < 8f * d) {
+            stroke = 8f * d
+        }
 
         bgPaint.strokeWidth = stroke
         arcPaint.strokeWidth = stroke
@@ -78,31 +87,36 @@ class GaugeView(context: Context) : View(context) {
         }
 
         tickPaint.strokeWidth = 2f * d
-        val r1 = r - stroke - 6f * d
+        val ro = r - stroke - 0.03f * r
         for (i in 0..50) {
             val deg = 135f + 270f * i / 50f
-            val len = if (i % 5 == 0) 12f * d else 6f * d
+            val len = if (i % 5 == 0) 0.07f * r else 0.035f * r
             canvas.drawLine(
-                px(cx, r1, deg), py(cy, r1, deg),
-                px(cx, r1 - len, deg), py(cy, r1 - len, deg),
+                px(cx, ro, deg), py(cy, ro, deg),
+                px(cx, ro - len, deg), py(cy, ro - len, deg),
                 tickPaint
             )
         }
 
-        textPaint.textSize = 15f * d
-        val rt = r - stroke - 36f * d
+        var ts = r * 0.085f
+        if (ts < 11f * d) {
+            ts = 11f * d
+        }
+        textPaint.textSize = ts
+        val rt = r * 0.66f
         for (i in 0..10) {
             val deg = 135f + 270f * i / 10f
             canvas.drawText(
                 (i * 10).toString(),
                 px(cx, rt, deg),
-                py(cy, rt, deg) + 5f * d,
+                py(cy, rt, deg) + ts * 0.35f,
                 textPaint
             )
         }
 
-        bigPaint.textSize = 88f * d
-        canvas.drawText(v.toInt().toString(), cx, cy + 30f * d, bigPaint)
+        val bs = r * 0.55f
+        bigPaint.textSize = bs
+        canvas.drawText(v.toInt().toString(), cx, cy + bs * 0.36f, bigPaint)
 
         val endDeg = 135f + 270f * v / 100f
         val ex = px(cx, r, endDeg)
