@@ -60,7 +60,7 @@ class Ui(private val ctx: Context) {
         "3. Чем выше число и чаще писк, тем ближе металл. Максимум показывает, где он находится.\n\n" +
         "4. Ложные срабатывания: уменьши чувствительность. Металл не находит: увеличь её или нажми «Калибровка» на чистом месте.\n\n" +
         "5. Находит только железо, сталь и магниты. Медь, алюминий и провода не находит.\n\n" +
-        "6. Расстояние: нажми «Измерить», замри на 1 секунду, после сигнала проведи телефоном одним плавным движением, остановись на секунду и нажми «СТОП». Точность примерно 15–30%, проверь рулеткой.\n\n" +
+        "6. Расстояние: нажми «Измерить», замри до сигнала (писка) и не трогай экран. После сигнала проведи телефоном одним движением за 1–2 секунды, остановись на секунду и нажми «СТОП». Точность примерно 15–30%, проверь рулеткой.\n\n" +
         "Не сверли стену только по показаниям приложения: глубину оно не измеряет, а арматура, трубы и провода могут оказаться рядом."
 
     fun showMode(m: Int) {
@@ -190,7 +190,7 @@ class Ui(private val ctx: Context) {
 
         val frame = FrameLayout(ctx)
         frame.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(215)
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(300)
         )
 
         gauge = GaugeView(ctx)
@@ -294,7 +294,7 @@ class Ui(private val ctx: Context) {
         card.background = cardBg()
 
         distText = label(
-            "Нажми «Измерить», замри на 1 секунду, затем веди телефон влево или вправо.",
+            "Нажми «Измерить», замри до сигнала, затем веди телефон влево или вправо.",
             13, true, 0xFF4FC3F7.toInt()
         )
         distText.minLines = 2
@@ -334,10 +334,10 @@ class Ui(private val ctx: Context) {
         val row = LinearLayout(ctx)
         row.orientation = LinearLayout.HORIZONTAL
 
-        calibrateButton = styled("Калибровка", 0xFFEF6C00.toInt(), 12)
-        soundButton = styled("Звук", cOff, 12)
-        vibButton = styled("Вибро", cOff, 12)
-        testButton = styled("Тест\nзвука", 0xFF00838F.toInt(), 12)
+        calibrateButton = styled("Калибровка", 0xFFEF6C00.toInt(), 11)
+        soundButton = styled("Звук", cOff, 11)
+        vibButton = styled("Вибро", cOff, 11)
+        testButton = styled("Тест\nзвука", 0xFF00838F.toInt(), 11)
 
         calibrateButton.layoutParams = rowParams(1f, 58, 3)
         soundButton.layoutParams = rowParams(1f, 58, 3)
@@ -390,7 +390,7 @@ class Ui(private val ctx: Context) {
         b.minHeight = 0
         b.minimumWidth = 0
         b.minimumHeight = 0
-        b.setPadding(dp(6), dp(4), dp(6), dp(4))
+        b.setPadding(dp(4), dp(4), dp(4), dp(4))
         b.stateListAnimator = null
         b.background = bg(color, 14)
         return b
