@@ -208,20 +208,12 @@ class MainActivity : Activity(), SensorEventListener {
 
         ui.soundButton.setOnClickListener {
             soundEnabled = !soundEnabled
-            ui.soundButton.text = if (soundEnabled) {
-                "Звук: включён"
-            } else {
-                "Звук: выключен"
-            }
+            ui.setSound(soundEnabled)
         }
 
         ui.vibButton.setOnClickListener {
             vibEnabled = !vibEnabled
-            ui.vibButton.text = if (vibEnabled) {
-                "Вибрация: включена"
-            } else {
-                "Вибрация: выключена"
-            }
+            ui.setVib(vibEnabled)
         }
 
         ui.testButton.setOnClickListener {
@@ -253,7 +245,7 @@ class MainActivity : Activity(), SensorEventListener {
             mover.recording = false
             lastDistText = "Замер отменён."
             ui.distText.text = lastDistText
-            ui.measureButton.text = "Измерить расстояние (старт)"
+            ui.setMeasureState(0)
             return
         }
 
@@ -283,7 +275,7 @@ class MainActivity : Activity(), SensorEventListener {
                 )
             }
 
-            lastDistText = text + "\nЗамер сохранён.\n" + mover.info
+            lastDistText = text + "\nЗамер сохранён."
             saved.add(entry)
             while (saved.size > 12) {
                 saved.removeAt(0)
@@ -291,11 +283,11 @@ class MainActivity : Activity(), SensorEventListener {
             storeSaved()
             showSaved()
         } else {
-            lastDistText = mover.msg + "\n" + mover.info
+            lastDistText = mover.msg
         }
 
         ui.distText.text = lastDistText
-        ui.measureButton.text = "Измерить расстояние (старт)"
+        ui.setMeasureState(0)
         lastPhase = 0
     }
 
@@ -455,14 +447,14 @@ class MainActivity : Activity(), SensorEventListener {
         if (ph == 1) {
             ui.distText.text =
                 "Замри на 1 секунду... (отсчётов: ${mover.count})"
-            ui.measureButton.text = "Отмена"
+            ui.setMeasureState(1)
         } else if (ph == 2) {
             ui.distText.text = String.format(
                 Locale.US,
-                "ДВИГАЙ плавно одним движением. Ускорение сейчас: %.2f м/с² (отсчётов %d). Закончил: остановись на 1 секунду и нажми СТОП.",
-                mover.liveDev, mover.count
+                "ДВИГАЙ плавно одним движением. Ускорение: %.2f м/с². Закончил: остановись на 1 секунду и нажми СТОП.",
+                mover.liveDev
             )
-            ui.measureButton.text = "СТОП"
+            ui.setMeasureState(2)
 
             if (lastPhase == 1 && soundEnabled) {
                 beeper.beep(1200, 120)
@@ -508,7 +500,7 @@ class MainActivity : Activity(), SensorEventListener {
             updateMeasureUi(nowMs)
         } else if (ui.distText.text.toString() != lastDistText) {
             ui.distText.text = lastDistText
-            ui.measureButton.text = "Измерить расстояние (старт)"
+            ui.setMeasureState(0)
         }
     }
 
