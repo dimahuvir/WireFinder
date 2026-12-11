@@ -20,6 +20,7 @@ import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.util.Locale
+import kotlin.math.min
 import kotlin.math.sqrt
 
 class MainActivity : Activity(), SensorEventListener {
@@ -27,10 +28,16 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
     private var magSensor: Sensor? = null
     private var gyroSensor: Sensor? = null
+    private var linSensor: Sensor? = null
+    private var accSensor: Sensor? = null
+    private var rotSensor: Sensor? = null
     private lateinit var ui: Ui
 
     private val det = Detector()
     private val beeper = Beeper()
+    private val mover = Mover()
+    private val saved = ArrayList<String>()
+    private val rotBuf = FloatArray(9)
 
     private var ready = false
     private var soundEnabled = true
@@ -38,9 +45,12 @@ class MainActivity : Activity(), SensorEventListener {
     private var lastUiMs = 0L
     private var lastBeepMs = 0L
     private var lastVibMs = 0L
+    private var lastPhase = 0
     private var magCount = 0
     private var gyroCount = 0
     private var lastError = ""
+    private var lastDistText =
+        "Нажми «Измерить», замри на 1 секунду, затем веди телефон влево или вправо."
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,13 +67,30 @@ class MainActivity : Activity(), SensorEventListener {
                 sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
             gyroSensor =
                 sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            linSensor =
+                sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            accSensor =
+                sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+            var rs = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            if (rs == null) {
+                rs = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            }
+            rotSensor = rs
 
             ui = Ui(this)
             setContentView(ui.build())
             setupButtons()
+            loadSaved()
 
             if (magSensor == null) {
                 ui.statusText.text = "Магнитометр не найден"
+            }
+
+            if (rotSensor == null || (linSensor == null && accSensor == null)) {
+                ui.measureButton.isEnabled = false
+                lastDistText = "Нет нужных датчиков для измерения расстояния."
+                ui.distText.text = lastDistText
             }
 
             ready = true
@@ -123,6 +150,36 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(sv)
     }
 
+    private fun loadSaved() {
+        val prefs = getSharedPreferences("wf", Context.MODE_PRIVATE)
+        val s = prefs.getString("saved", "") ?: ""
+
+        saved.clear()
+        if (s.isNotEmpty()) {
+            for (line in s.split("\n")) {
+                if (line.isNotEmpty()) {
+                    saved.add(line)
+                }
+            }
+        }
+        showSaved()
+    }
+
+    private fun storeSaved() {
+        getSharedPreferences("wf", Context.MODE_PRIVATE)
+            .edit()
+            .putString("saved", saved.joinToString("\n"))
+            .apply()
+    }
+
+    private fun showSaved() {
+        ui.savedText.text = if (saved.isEmpty()) {
+            "Сохранённых замеров пока нет."
+        } else {
+            saved.reversed().joinToString("\n") { "• " + it }
+        }
+    }
+
     private fun setupButtons() {
 
         ui.analogButton.setOnClickListener { ui.showMode(0) }
@@ -173,6 +230,76 @@ class MainActivity : Activity(), SensorEventListener {
         ui.testButton.setOnClickListener {
             beeper.beep(880, 400)
         }
+
+        ui.measureButton.setOnClickListener {
+            onMeasureClick()
+        }
+
+        ui.clearSavedButton.setOnClickListener {
+            saved.clear()
+            storeSaved()
+            showSaved()
+        }
+    }
+
+    private fun onMeasureClick() {
+
+        val now = SystemClock.elapsedRealtime()
+
+        if (!mover.recording) {
+            mover.start(now)
+            lastPhase = 1
+            return
+        }
+
+        if (mover.phase(now) == 1) {
+            mover.recording = false
+            lastDistText = "Замер отменён."
+            ui.distText.text = lastDistText
+            ui.measureButton.text = "Измерить расстояние (старт)"
+            return
+        }
+
+        finishMeasure()
+    }
+
+    private fun finishMeasure() {
+
+        mover.stop()
+
+        if (mover.ok) {
+            var text = String.format(
+                Locale.US, "Пройдено ≈ %.0f см", mover.totalCm
+            )
+            var entry = String.format(Locale.US, "%.0f см", mover.totalCm)
+
+            if (mover.peakCm >= 0f) {
+                text += String.format(
+                    Locale.US,
+                    "\nМеталл (максимум) ≈ %.0f см от начала",
+                    mover.peakCm
+                )
+                entry += String.format(
+                    Locale.US,
+                    ", металл на %.0f см от начала",
+                    mover.peakCm
+                )
+            }
+
+            lastDistText = text + "\nЗамер сохранён."
+            saved.add(entry)
+            while (saved.size > 12) {
+                saved.removeAt(0)
+            }
+            storeSaved()
+            showSaved()
+        } else {
+            lastDistText = mover.msg
+        }
+
+        ui.distText.text = lastDistText
+        ui.measureButton.text = "Измерить расстояние (старт)"
+        lastPhase = 0
     }
 
     override fun onResume() {
@@ -192,6 +319,19 @@ class MainActivity : Activity(), SensorEventListener {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
 
+        val lin = linSensor
+        if (lin != null) {
+            sensorManager.registerListener(this, lin, 10000)
+        } else {
+            accSensor?.let {
+                sensorManager.registerListener(this, it, 10000)
+            }
+        }
+
+        rotSensor?.let {
+            sensorManager.registerListener(this, it, 10000)
+        }
+
         val before = magCount
         ui.statusText.postDelayed({
             if (magCount == before && magSensor != null) {
@@ -204,6 +344,10 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onPause() {
         if (ready) {
             sensorManager.unregisterListener(this)
+            if (mover.recording) {
+                mover.recording = false
+                lastDistText = "Замер прерван."
+            }
         }
         super.onPause()
     }
@@ -231,28 +375,47 @@ class MainActivity : Activity(), SensorEventListener {
         val nowMs = SystemClock.elapsedRealtime()
         val v = event.values
 
-        if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
+        when (event.sensor.type) {
 
-            magCount++
-            det.onSample(v[0], v[1], v[2], event.timestamp, nowMs)
-            feedback(nowMs)
+            Sensor.TYPE_MAGNETIC_FIELD -> {
+                magCount++
+                det.onSample(v[0], v[1], v[2], event.timestamp, nowMs)
+                mover.onSignal(det.value, event.timestamp)
+                feedback(nowMs)
 
-            if (nowMs - lastUiMs >= 50) {
-                lastUiMs = nowMs
-                refreshUi()
+                if (nowMs - lastUiMs >= 50) {
+                    lastUiMs = nowMs
+                    refreshUi(nowMs)
+                }
             }
 
-        } else if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
+            Sensor.TYPE_GYROSCOPE -> {
+                gyroCount++
+                val g = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+                det.onGyro(g, nowMs)
+            }
 
-            gyroCount++
-            val g = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-            det.onGyro(g, nowMs)
+            Sensor.TYPE_LINEAR_ACCELERATION,
+            Sensor.TYPE_ACCELEROMETER -> {
+                mover.onAccel(event.timestamp, v[0], v[1], v[2])
+            }
+
+            Sensor.TYPE_GAME_ROTATION_VECTOR,
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                val q = v.copyOf(min(4, v.size))
+                SensorManager.getRotationMatrixFromVector(rotBuf, q)
+                mover.setRotation(rotBuf)
+            }
         }
     }
 
     private fun feedback(nowMs: Long) {
 
         if (!det.detected || det.warming || det.rotating) {
+            return
+        }
+
+        if (mover.recording) {
             return
         }
 
@@ -294,7 +457,27 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun refreshUi() {
+    private fun updateMeasureUi(nowMs: Long) {
+
+        val ph = mover.phase(nowMs)
+
+        if (ph == 1) {
+            ui.distText.text = "Замри на 1 секунду..."
+            ui.measureButton.text = "Отмена"
+        } else if (ph == 2) {
+            ui.distText.text =
+                "ДВИГАЙ плавно одним движением. Потом остановись, подожди 1 секунду и нажми СТОП."
+            ui.measureButton.text = "СТОП"
+
+            if (lastPhase == 1 && soundEnabled) {
+                beeper.beep(1200, 120)
+            }
+        }
+
+        lastPhase = ph
+    }
+
+    private fun refreshUi(nowMs: Long) {
 
         ui.gauge.value = det.value
         ui.gauge.invalidate()
@@ -324,6 +507,13 @@ class MainActivity : Activity(), SensorEventListener {
         } else {
             ui.statusText.text = "Металла нет"
             ui.statusText.setTextColor(0xFF4CAF50.toInt())
+        }
+
+        if (mover.recording) {
+            updateMeasureUi(nowMs)
+        } else if (ui.distText.text != lastDistText) {
+            ui.distText.text = lastDistText
+            ui.measureButton.text = "Измерить расстояние (старт)"
         }
     }
 
