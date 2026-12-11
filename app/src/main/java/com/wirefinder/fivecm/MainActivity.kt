@@ -28,7 +28,6 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
     private var magSensor: Sensor? = null
     private var gyroSensor: Sensor? = null
-    private var linSensor: Sensor? = null
     private var accSensor: Sensor? = null
     private var rotSensor: Sensor? = null
     private lateinit var ui: Ui
@@ -67,8 +66,6 @@ class MainActivity : Activity(), SensorEventListener {
                 sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
             gyroSensor =
                 sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-            linSensor =
-                sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
             accSensor =
                 sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
@@ -87,9 +84,9 @@ class MainActivity : Activity(), SensorEventListener {
                 ui.statusText.text = "Магнитометр не найден"
             }
 
-            if (rotSensor == null || (linSensor == null && accSensor == null)) {
+            if (accSensor == null) {
                 ui.measureButton.isEnabled = false
-                lastDistText = "Нет нужных датчиков для измерения расстояния."
+                lastDistText = "Нет акселерометра: измерение расстояния недоступно."
                 ui.distText.text = lastDistText
             }
 
@@ -286,7 +283,7 @@ class MainActivity : Activity(), SensorEventListener {
                 )
             }
 
-            lastDistText = text + "\nЗамер сохранён."
+            lastDistText = text + "\nЗамер сохранён.\n" + mover.info
             saved.add(entry)
             while (saved.size > 12) {
                 saved.removeAt(0)
@@ -294,7 +291,7 @@ class MainActivity : Activity(), SensorEventListener {
             storeSaved()
             showSaved()
         } else {
-            lastDistText = mover.msg
+            lastDistText = mover.msg + "\n" + mover.info
         }
 
         ui.distText.text = lastDistText
@@ -319,13 +316,8 @@ class MainActivity : Activity(), SensorEventListener {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
 
-        val lin = linSensor
-        if (lin != null) {
-            sensorManager.registerListener(this, lin, 10000)
-        } else {
-            accSensor?.let {
-                sensorManager.registerListener(this, it, 10000)
-            }
+        accSensor?.let {
+            sensorManager.registerListener(this, it, 10000)
         }
 
         rotSensor?.let {
@@ -395,7 +387,6 @@ class MainActivity : Activity(), SensorEventListener {
                 det.onGyro(g, nowMs)
             }
 
-            Sensor.TYPE_LINEAR_ACCELERATION,
             Sensor.TYPE_ACCELEROMETER -> {
                 mover.onAccel(event.timestamp, v[0], v[1], v[2])
             }
@@ -404,7 +395,7 @@ class MainActivity : Activity(), SensorEventListener {
             Sensor.TYPE_ROTATION_VECTOR -> {
                 val q = v.copyOf(min(4, v.size))
                 SensorManager.getRotationMatrixFromVector(rotBuf, q)
-                mover.setRotation(rotBuf)
+                mover.setRotation(rotBuf, nowMs)
             }
         }
     }
@@ -462,11 +453,15 @@ class MainActivity : Activity(), SensorEventListener {
         val ph = mover.phase(nowMs)
 
         if (ph == 1) {
-            ui.distText.text = "Замри на 1 секунду..."
+            ui.distText.text =
+                "Замри на 1 секунду... (отсчётов: ${mover.count})"
             ui.measureButton.text = "Отмена"
         } else if (ph == 2) {
-            ui.distText.text =
-                "ДВИГАЙ плавно одним движением. Потом остановись, подожди 1 секунду и нажми СТОП."
+            ui.distText.text = String.format(
+                Locale.US,
+                "ДВИГАЙ плавно одним движением. Ускорение сейчас: %.2f м/с² (отсчётов %d). Закончил: остановись на 1 секунду и нажми СТОП.",
+                mover.liveDev, mover.count
+            )
             ui.measureButton.text = "СТОП"
 
             if (lastPhase == 1 && soundEnabled) {
@@ -511,7 +506,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         if (mover.recording) {
             updateMeasureUi(nowMs)
-        } else if (ui.distText.text != lastDistText) {
+        } else if (ui.distText.text.toString() != lastDistText) {
             ui.distText.text = lastDistText
             ui.measureButton.text = "Измерить расстояние (старт)"
         }
