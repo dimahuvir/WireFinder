@@ -31,6 +31,11 @@ class Ui(private val ctx: Context) {
     lateinit var vibButton: Button
     lateinit var testButton: Button
 
+    lateinit var distText: TextView
+    lateinit var measureButton: Button
+    lateinit var savedText: TextView
+    lateinit var clearSavedButton: Button
+
     fun showMode(m: Int) {
         gauge.visibility = if (m == 0) View.VISIBLE else View.GONE
         digitalText.visibility = if (m == 1) View.VISIBLE else View.GONE
@@ -51,6 +56,7 @@ class Ui(private val ctx: Context) {
 
         addTop(content)
         addFrame(content)
+        addMeasure(content)
         addControls(content)
         addInfo(content)
 
@@ -123,6 +129,30 @@ class Ui(private val ctx: Context) {
         return b
     }
 
+    private fun addMeasure(content: LinearLayout) {
+
+        content.addView(gap(8))
+
+        content.addView(label("Измерение расстояния", 17, true, 0xFFFFFFFF.toInt()))
+
+        distText = label(
+            "Нажми «Измерить», замри на 1 секунду, затем веди телефон влево или вправо.",
+            15, true, 0xFF4FC3F7.toInt()
+        )
+        content.addView(distText)
+
+        measureButton = button("Измерить расстояние (старт)")
+        content.addView(measureButton)
+
+        savedText = label("", 14, false, 0xFFFFFFFF.toInt())
+        content.addView(savedText)
+
+        clearSavedButton = button("Очистить список замеров")
+        content.addView(clearSavedButton)
+
+        content.addView(gap(14))
+    }
+
     private fun addControls(content: LinearLayout) {
 
         val row = LinearLayout(ctx)
@@ -174,7 +204,8 @@ class Ui(private val ctx: Context) {
                 "2. Прижми телефон к стене и веди медленно, не крутя его. Датчик обычно в верхней части телефона.\n" +
                 "3. Чем выше число и чаще писк, тем ближе металл. Максимум показывает, где он находится.\n" +
                 "4. Ложные срабатывания: уменьши чувствительность. Металл не находит: увеличь её или нажми «Калибровка» на чистом месте.\n" +
-                "5. Находит только железо, сталь и магниты. Медь, алюминий и провода не находит.",
+                "5. Находит только железо, сталь и магниты. Медь, алюминий и провода не находит.\n" +
+                "6. Расстояние считается по акселерометру, точность примерно 15–30%. Веди одним плавным движением, без возврата, и проверь рулеткой.",
                 13, false, 0xFF9AA7B5.toInt()
             )
         )
