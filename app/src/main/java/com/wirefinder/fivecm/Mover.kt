@@ -8,6 +8,10 @@ import kotlin.math.sqrt
 
 class Mover {
 
+    companion object {
+        const val PAUSE_S = 1.5f
+    }
+
     var recording = false
     var startMs = 0L
     var ok = false
@@ -33,9 +37,11 @@ class Mover {
     private var peakTs = 0L
 
     private var baseReady = false
+    private var baseTried = false
     private var bx = 0f
     private var by = 0f
     private var bz = 0f
+    private var sigma = 0.05f
 
     fun setRotation(r: FloatArray, nowMs: Long) {
         for (i in 0 until 9) {
@@ -56,6 +62,7 @@ class Mover {
         msg = ""
         info = ""
         baseReady = false
+        baseTried = false
         liveDev = 0f
         useRot = hasRot && nowMs - lastRotMs < 500
     }
@@ -64,31 +71,75 @@ class Mover {
         if (!recording) {
             return 0
         }
-        return if (nowMs - startMs < 1000) 1 else 2
+        val pauseMs = (PAUSE_S * 1000f).toLong()
+        return if (nowMs - startMs < pauseMs) 1 else 2
     }
 
-    private fun computeBase() {
-        var sx = 0f
-        var sy = 0f
-        var sz = 0f
-        var c = 0
+    private fun findQuiet() {
+        baseTried = true
+
+        var i0 = -1
+        var i1 = -1
 
         for (i in 0 until n) {
             val t = (ts[i] - ts[0]) / 1.0e9f
-            if (t >= 0.2f && t <= 0.8f) {
-                sx += ax[i]
-                sy += ay[i]
-                sz += az[i]
-                c++
+            if (t >= 0.3f && i0 < 0) {
+                i0 = i
+            }
+            if (t <= PAUSE_S) {
+                i1 = i
             }
         }
 
-        if (c >= 5) {
-            bx = sx / c
-            by = sy / c
-            bz = sz / c
-            baseReady = true
+        val win = 25
+        if (i0 < 0 || i1 - i0 + 1 < win) {
+            return
         }
+
+        var bestVar = Float.MAX_VALUE
+        var mx0 = 0f
+        var my0 = 0f
+        var mz0 = 0f
+
+        var s = i0
+        while (s + win - 1 <= i1) {
+            var mx = 0f
+            var my = 0f
+            var mz = 0f
+
+            for (k in s until s + win) {
+                mx += ax[k]
+                my += ay[k]
+                mz += az[k]
+            }
+            mx /= win
+            my /= win
+            mz /= win
+
+            var v = 0f
+            for (k in s until s + win) {
+                val dx = ax[k] - mx
+                val dy = ay[k] - my
+                val dz = az[k] - mz
+                v += dx * dx + dy * dy + (if (useRot) 0f else dz * dz)
+            }
+            v /= win
+
+            if (v < bestVar) {
+                bestVar = v
+                mx0 = mx
+                my0 = my
+                mz0 = mz
+            }
+
+            s += 4
+        }
+
+        bx = mx0
+        by = my0
+        bz = mz0
+        sigma = sqrt(bestVar)
+        baseReady = true
     }
 
     fun onAccel(tsNs: Long, x: Float, y: Float, z: Float) {
@@ -115,8 +166,8 @@ class Mover {
 
         val t = (tsNs - ts[0]) / 1.0e9f
 
-        if (!baseReady && t >= 0.8f) {
-            computeBase()
+        if (!baseTried && t >= PAUSE_S) {
+            findQuiet()
         }
 
         if (baseReady) {
@@ -138,24 +189,6 @@ class Mover {
     private fun fail(text: String) {
         ok = false
         msg = text
-    }
-
-    private fun noiseSigma(useZ: Boolean): Float {
-        var sum = 0f
-        var c = 0
-
-        for (i in 0 until n) {
-            val t = (ts[i] - ts[0]) / 1.0e9f
-            if (t >= 0.2f && t <= 0.8f) {
-                val dx = ax[i] - bx
-                val dy = ay[i] - by
-                val dz = az[i] - bz
-                sum += dx * dx + dy * dy + (if (useZ) dz * dz else 0f)
-                c++
-            }
-        }
-
-        return if (c > 0) sqrt(sum / c) else 0.05f
     }
 
     private fun smoothMag(m: Int, useZ: Boolean): FloatArray {
@@ -194,11 +227,11 @@ class Mover {
         peakCm = -1f
         info = ""
 
-        if (n < 40) {
+        if (n < 60) {
             fail(
                 String.format(
                     Locale.US,
-                    "Мало данных от акселерометра (%d отсчётов). Замер слишком короткий или датчик не отдаёт данные.",
+                    "Мало данных от акселерометра (%d отсчётов). Замер слишком короткий.",
                     n
                 )
             )
@@ -209,32 +242,37 @@ class Mover {
         val dur = (ts[n - 1] - t0) / 1.0e9f
         val rate = if (dur > 0f) n / dur else 0f
         val useZ = !useRot
-        val modeText = if (useRot) "с поворотом" else "без поворота"
 
-        info = String.format(
-            Locale.US,
-            "Отсчётов %d, ~%.0f Гц, режим: %s.",
-            n, rate, modeText
-        )
+        info = String.format(Locale.US, "Отсчётов %d, ~%.0f Гц.", n, rate)
 
-        if (!baseReady) {
-            computeBase()
+        if (!baseTried) {
+            findQuiet()
         }
 
         if (!baseReady) {
-            fail("Не было паузы в начале. Замри на 1 секунду после нажатия.")
+            fail("Не было паузы в начале. Замри до сигнала и не трогай экран.")
             return
         }
 
-        val sigma = noiseSigma(useZ)
-        val thr = max(0.06f, sigma * 3f)
+        if (sigma > 0.5f) {
+            fail(
+                String.format(
+                    Locale.US,
+                    "Телефон двигался во время паузы (шум %.2f м/с²). Замри до сигнала и не трогай экран.",
+                    sigma
+                )
+            )
+            return
+        }
+
+        val thr = max(0.12f, sigma * 4f)
 
         var m = n
-        while (m > 1 && (ts[n - 1] - ts[m - 1]) / 1.0e9f < 0.3f) {
+        while (m > 1 && (ts[n - 1] - ts[m - 1]) / 1.0e9f < 0.6f) {
             m--
         }
 
-        if (m < 30) {
+        if (m < 40) {
             fail("Слишком короткий замер.")
             return
         }
@@ -247,7 +285,7 @@ class Mover {
 
         for (i in 0 until m) {
             val t = (ts[i] - t0) / 1.0e9f
-            if (t >= 0.8f) {
+            if (t >= 1.2f) {
                 if (mag[i] > maxMag) {
                     maxMag = mag[i]
                 }
@@ -264,23 +302,25 @@ class Mover {
             fail(
                 String.format(
                     Locale.US,
-                    "Движение не обнаружено: макс. ускорение %.2f м/с², порог %.2f. Двигай энергичнее после паузы.",
+                    "Движение не обнаружено: макс. ускорение %.2f, порог %.2f. Двигай энергичнее после сигнала.",
                     maxMag, thr
                 )
             )
             return
         }
 
-        val s = max(0, first - 5)
-        val e = min(m - 1, last + 5)
+        var s = first
+        while (s > 0 && (ts[first] - ts[s]) / 1.0e9f < 0.25f) {
+            s--
+        }
 
-        if (e - s < 10) {
-            fail("Слишком короткое движение.")
-            return
+        var e = last
+        while (e < m - 1 && (ts[e] - ts[last]) / 1.0e9f < 0.25f) {
+            e++
         }
 
         val total = (ts[e] - ts[s]) / 1.0e9f
-        if (total < 0.2f) {
+        if (e - s < 10 || total < 0.2f) {
             fail("Слишком короткое движение.")
             return
         }
@@ -340,8 +380,8 @@ class Mover {
             fail(
                 String.format(
                     Locale.US,
-                    "Перемещение слишком маленькое (%.1f см). Веди телефон дальше и энергичнее.",
-                    totalCm
+                    "Перемещение слишком маленькое (%.1f см). Макс. ускорение %.2f, порог %.2f. Веди телефон дальше и энергичнее.",
+                    totalCm, maxMag, thr
                 )
             )
             return
